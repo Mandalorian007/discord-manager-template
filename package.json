@@ -1,0 +1,48 @@
+{
+  "name": "discord-manager-template",
+  "version": "1.0.0",
+  "description": "Terraform-style plan/apply for Discord servers: describe roles, channels, permissions and bot messages in TypeScript, preview the diff, then apply it with discord.js.",
+  "scripts": {
+    "sync": "tsx src/cli/sync.ts",
+    "snapshot": "tsx src/cli/snapshot.ts",
+    "validate": "tsx src/cli/validate.ts",
+    "invite": "tsx src/cli/invite.ts",
+    "script": "tsx",
+    "typecheck": "tsc"
+  },
+  "keywords": [
+    "discord",
+    "discord.js",
+    "discord-bot",
+    "infrastructure-as-code",
+    "server-template",
+    "gitops"
+  ],
+  "author": "",
+  "license": "MIT",
+  "packageManager": "pnpm@10.27.0",
+  "dependencies": {
+    "discord.js": "^14.28.1",
+    "dotenv": "^18.0.10",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.6",
+    "tsx": "^4.23.15",
+    "typescript": "^7.0.2"
+  },
+  "type": "module",
+  "private": true,
+  "pnpm": {
+    "onlyBuiltDependencies": [
+      "esbuild"
+    ]
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Mandalorian007/discord-manager-template.git"
+  }
+}
