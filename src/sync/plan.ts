@@ -3,9 +3,10 @@ import {
   type CategoryChannel,
   type Guild,
   type GuildChannelEditOptions,
+  type GuildForumTagData,
   type Role,
 } from 'discord.js';
-import type { CategoryT, ChannelT, OverwriteT, RoleT, Template } from '../template/schema.js';
+import type { CategoryT, ChannelT, ForumTag, OverwriteT, RoleT, Template } from '../template/schema.js';
 import {
   bits,
   CHANNEL_TYPE,
@@ -23,6 +24,7 @@ import {
   type ManagedChannel,
 } from './resolve.js';
 import { planMessages } from './messages.js';
+import { planEmojis, pruneEmojis } from './emojis.js';
 
 export type OpKind = 'create' | 'update' | 'reorder' | 'delete' | 'warn' | 'info';
 
@@ -33,7 +35,7 @@ export interface Op {
   run?: () => Promise<unknown>;
 }
 
-export const PHASES = ['guild', 'roles', 'roleOrder', 'roleMembers', 'categories', 'channels', 'channelOrder', 'messages', 'prune'] as const;
+export const PHASES = ['guild', 'emojis', 'roles', 'roleOrder', 'roleMembers', 'categories', 'channels', 'channelOrder', 'guildChannels', 'messages', 'prune'] as const;
 export type Phase = (typeof PHASES)[number];
 
 export interface PlanOptions {
@@ -138,11 +140,31 @@ function planGuild(guild: Guild, t: Template): Op[] {
   return [{ kind: 'update', target: 'server', changes, run: () => guild.edit({ name: want.name, reason: REASON }) }];
 }
 
+/** Guild settings that point at channels. Runs after the channel phases so new channels exist. */
+function planGuildChannels(guild: Guild, t: Template, m: Matches): Op[] {
+  const want = t.guild?.systemChannel;
+  if (want === undefined) return [];
+  const d = m.desiredChannels.find((x) => x.def.name === want);
+  if (!d) return [{ kind: 'warn', target: 'server', changes: [`systemChannel: no channel named ${JSON.stringify(want)} in the template`] }];
+  const live = m.channels.get(d.def);
+  if (!live) return [{ kind: 'info', target: 'server', changes: [`systemChannel -> #${want} after the channel is created`] }];
+  if (guild.systemChannelId === live.id) return [];
+  if (!live.isTextBased() || live.type !== DjsChannelType.GuildText) {
+    return [{ kind: 'warn', target: 'server', changes: [`systemChannel: #${live.name} is not a text channel`] }];
+  }
+  const from = guild.systemChannel ? `#${guild.systemChannel.name}` : '(none)';
+  return [{ kind: 'update', target: 'server', changes: [`systemChannel (join messages): ${from} -> #${live.name}`], run: () => guild.setSystemChannel(live.id, REASON) }];
+}
+
 export async function planPhase(phase: Phase, guild: Guild, t: Template, opts: PlanOptions): Promise<Op[]> {
   const m = matchTemplate(guild, t);
   switch (phase) {
     case 'guild':
       return planGuild(guild, t);
+    case 'guildChannels':
+      return planGuildChannels(guild, t, m);
+    case 'emojis':
+      return await planEmojis(guild, t);
     case 'roles':
       return planRoles(guild, t, m);
     case 'roleOrder':
@@ -158,7 +180,7 @@ export async function planPhase(phase: Phase, guild: Guild, t: Template, opts: P
     case 'messages':
       return planMessages(guild, m, opts);
     case 'prune':
-      return await planPrune(guild, m, opts);
+      return [...(await planPrune(guild, m, opts)), ...pruneEmojis(guild, t, opts.prune)];
   }
 }
 
@@ -352,7 +374,7 @@ function planChannels(guild: Guild, m: Matches): Op[] {
       ops.push({
         kind: 'create',
         target: `${def.type} #${name}${where}`,
-        changes: [],
+        changes: def.tags && def.type === 'forum' ? [`tags: [${wantTags(def.tags, []).map(tagLabel).join(', ')}]`] : [],
         run: async () => {
           const parentId = parent ? m.categories.get(parent)?.id : undefined;
           if (parent && !parentId) throw new Error(`parent category "${parent.name}" does not exist`);
@@ -365,6 +387,7 @@ function planChannels(guild: Guild, m: Matches): Op[] {
             ...(def.slowmode !== undefined && { rateLimitPerUser: def.slowmode }),
             ...(def.bitrate !== undefined && { bitrate: def.bitrate }),
             ...(def.userLimit !== undefined && { userLimit: def.userLimit }),
+            ...(def.tags && def.type === 'forum' && { availableTags: wantTags(def.tags, []) }),
             ...(overwrites && { permissionOverwrites: toOverwriteData(resolveStrict(guild, overwrites)) }),
             reason: REASON,
           });
@@ -412,6 +435,18 @@ function planChannels(guild: Guild, m: Matches): Op[] {
     prop('rateLimitPerUser', 'rateLimitPerUser', def.slowmode);
     prop('bitrate', 'bitrate', def.bitrate);
     prop('userLimit', 'userLimit', def.userLimit);
+    if (def.tags) {
+      if (live.type !== DjsChannelType.GuildForum) {
+        ops.push({ kind: 'warn', target: `#${live.name}`, changes: ['tags are only supported on forum channels'] });
+      } else {
+        const cur = live.availableTags;
+        const want = wantTags(def.tags, cur);
+        if (tagsKey(cur) !== tagsKey(want)) {
+          changes.push(`tags: [${cur.map(tagLabel).join(', ')}] -> [${want.map(tagLabel).join(', ')}]`);
+          (edit as GuildChannelEditOptions & { availableTags?: GuildForumTagData[] }).availableTags = want;
+        }
+      }
+    }
 
     const owDiff = overwrites ? diffOverwrites(guild, live.permissionOverwrites, overwrites) : [];
     changes.push(...owDiff);
@@ -439,6 +474,25 @@ function planChannels(guild: Guild, m: Matches): Op[] {
   }
   return ops;
 }
+
+type TagLike = { id?: string; name: string; moderated?: boolean; emoji?: { id?: string | null; name?: string | null } | null };
+
+/** Desired forum tags, reusing live tag ids (matched by name, case-insensitive). */
+function wantTags(defs: ForumTag[], live: readonly TagLike[]): GuildForumTagData[] {
+  return defs.map((d) => {
+    const t = typeof d === 'string' ? { name: d } : d;
+    const prev = live.find((x) => x.name.toLowerCase() === t.name.toLowerCase());
+    return {
+      ...(prev?.id && { id: prev.id }),
+      name: t.name,
+      moderated: t.moderated ?? false,
+      emoji: t.emoji ? { id: null, name: t.emoji } : null,
+    };
+  });
+}
+const tagsKey = (tags: readonly TagLike[]) =>
+  JSON.stringify(tags.map((t) => [t.name, !!t.moderated, t.emoji?.id ?? null, t.emoji?.name ?? null]));
+const tagLabel = (t: TagLike) => `${t.emoji?.name ? t.emoji.name + ' ' : ''}${t.name}${t.moderated ? ' (mod)' : ''}`;
 
 /**
  * Reorders managed channels within each container + sort group, keeping unmanaged

@@ -151,7 +151,7 @@ export async function planMessages(guild: Guild, m: Matches, opts: PlanOptions):
     }
     const fetched = await live.messages.fetch({ limit: 100 });
     const mine = [...fetched.values()]
-      .filter((x) => x.author.id === botId)
+      .filter((x) => x.author.id === botId && !x.system) // skip system notices (e.g. "bot joined")
       .sort((a, b) => a.createdTimestamp - b.createdTimestamp);
 
     def.messages.forEach((want, i) => {

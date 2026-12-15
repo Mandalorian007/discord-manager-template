@@ -1,11 +1,11 @@
 # One-off scripts
 
-`pnpm sync` handles **desired state**: what the server should look like. Some jobs are **actions** instead: kick these five people, delete that channel, prefix every voice channel with 🔊. Those go in `scripts/`, using a harness that keeps the dry-run-first habit.
+`pnpm sync` handles **desired state**: what the server should look like. Some jobs are **actions** instead, like "kick these five people", "delete that channel" or "put 🔊 in front of every voice channel name". Those go in `scripts/` and use a small harness that is also dry-run first.
 
 ```sh
-pnpm script scripts/<name>.ts            # dry run: prints what it would do
-pnpm script scripts/<name>.ts --apply    # does it
-pnpm script scripts/<name>.ts --guild <id>
+pnpm script scripts/<name>.ts                # dry run: prints what it would do
+pnpm script scripts/<name>.ts --apply        # does it
+pnpm script scripts/<name>.ts --guild <id>   # a different server than GUILD_ID
 ```
 
 ## Writing one
@@ -24,39 +24,40 @@ await runScript(async ({ guild, act }) => {
 });
 ```
 
-`runScript` logs in, fetches the server (roles and channels are already cached), runs your function and logs out. The context gives you:
+`runScript` logs in, fetches the server with its roles and channels already cached, runs your function and logs out. Your function receives:
 
 | | |
 |---|---|
 | `guild` | The discord.js `Guild` |
 | `client` | The logged-in `Client` |
-| `apply` | `true` with `--apply` |
-| `act(description, fn)` | Prints `description`; runs `fn` only with `--apply`. Errors are logged and counted, not thrown, and the script exits non-zero if any failed |
+| `apply` | `true` when `--apply` was passed |
+| `act(description, fn)` | Prints `description`, and runs `fn` only with `--apply`. Errors are logged and counted instead of thrown, and the script exits non-zero if any happened |
 | `log(...)` | `console.log` |
 
-**Wrap every mutation in `act`.** That single rule makes the dry run trustworthy. Reads (fetching members, messages, webhooks) can happen directly.
+**Wrap every change in `act`.** That one rule is what makes the dry run trustworthy. Reads, such as fetching members, messages or webhooks, can happen directly.
 
-If you need privileged data, pass intents: `runScript(fn, { intents: [GatewayIntentBits.GuildMembers] })`. Flags: `hasFlag('--x')` and `flagValue('--x')` from `src/client.ts`.
+For privileged data, pass intents: `runScript(fn, { intents: [GatewayIntentBits.GuildMembers] })`. To read flags, use `hasFlag('--x')` and `flagValue('--x')` from `src/client.ts`.
 
 ## Bundled scripts
 
-Read-only (they never call `act`, so `--apply` does nothing):
+**Read-only.** These never call `act`, so `--apply` does nothing:
 
 | Script | Does |
 |---|---|
-| `overview.ts` | Server settings, features, and every member with their roles |
-| `members.ts [--csv]` | Member list sorted by join date |
+| `overview.ts` | Server settings and features, and every member with their roles |
+| `members.ts [--csv]` | Member list, sorted by join date |
 | `webhooks.ts [--md]` | Webhooks and integrations per channel. Never prints tokens or URLs |
 | `read-channel.ts <channelId> [--limit N] [--content]` | Print a channel's messages. `--content` needs the Message Content intent |
-| `save-attachments.ts <channelId> <dir>` | Download a channel's attachments locally (e.g. into `assets/` to reuse in embeds, since Discord CDN links expire) |
+| `save-attachments.ts <channelId> <dir>` | Download a channel's attachments, e.g. into `assets/` so embeds can use them (Discord's CDN links expire) |
 
-Mutating (dry run unless `--apply`):
+**Changes something.** These are dry runs unless you pass `--apply`:
 
 | Script | Does |
 |---|---|
 | `kick.ts <user…> [--reason "…"]` | Kick members by id or username. Skips the owner and anyone above the bot |
-| `delete-channel.ts <channelId…>` | Delete channels. Refuses channels with webhooks and non-empty categories |
-| `clear-bot-messages.ts <channelId>` | Delete the bot's own messages in a channel, so the next sync reposts the template's messages fresh |
+| `delete-channel.ts <channelId…>` | Delete channels. Refuses channels with webhooks and categories that still have channels |
+| `delete-emoji.ts <name\|id…>` | Delete custom emojis, e.g. so the next sync re-uploads a changed image (the emoji gets a new id) |
+| `clear-bot-messages.ts <channelId>` | Delete the bot's own messages in a channel, so the next sync posts the template's messages fresh |
 | `example-prefix-voice-channels.ts` | The example above |
 
-Prefer targeted scripts like `delete-channel.ts` over `pnpm sync --prune --apply` when you only want one thing gone.
+When you only want one thing gone, use a targeted script like `delete-channel.ts` rather than `pnpm sync --prune --apply`.

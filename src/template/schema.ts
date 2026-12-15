@@ -57,6 +57,13 @@ export const Role = z.object({
 export const ChannelType = z.enum(['text', 'voice', 'announcement', 'forum', 'stage']);
 export type ChannelType = z.infer<typeof ChannelType>;
 
+/** Forum tag: a name, or { name, emoji (unicode), moderated (only mods can apply) }. */
+export const ForumTag = z.union([
+  z.string().min(1).max(20),
+  z.object({ name: z.string().min(1).max(20), emoji: z.string().optional(), moderated: z.boolean().optional() }),
+]);
+export type ForumTag = z.infer<typeof ForumTag>;
+
 export const Channel = z.object({
   ...Matchable,
   type: ChannelType.default('text'),
@@ -64,6 +71,11 @@ export const Channel = z.object({
   nsfw: z.boolean().optional(),
   /** Slowmode in seconds */
   slowmode: z.number().int().min(0).max(21600).optional(),
+  /**
+   * Forum only: the exact list of tags, in order. Existing tags are matched by name (case-insensitive)
+   * and keep their id, so posts keep them. A tag left out is deleted and drops off its posts.
+   */
+  tags: z.array(ForumTag).max(20).optional(),
   bitrate: z.number().int().optional(),
   userLimit: z.number().int().min(0).max(99).optional(),
   /**
@@ -113,16 +125,35 @@ export const Category = z.object({
   channels: z.array(Channel).default([]),
 });
 
+/**
+ * Custom server emoji. `file` is a repo-relative PNG/GIF/JPG/WEBP (max 256 KiB, 128x128 is ideal).
+ * Discord can't replace an emoji's image in place: a changed file is reported as a warning and
+ * the emoji has to be deleted by hand (it gets a new id, which breaks existing reactions).
+ */
+export const Emoji = z.object({
+  ...Matchable,
+  name: z.string().regex(/^[A-Za-z0-9_]{2,32}$/, 'emoji names are 2-32 letters, digits or _'),
+  file: z.string().optional(),
+});
+
 export const Template = z.object({
   /** Top = highest in the role list. @everyone and bot/integration roles are never managed here. */
   roles: z.array(Role).default([]),
   /** Channels with no category (shown above all categories) */
   channels: z.array(Channel).default([]),
   categories: z.array(Category).default([]),
+  /** Custom server emojis. Omit to leave emojis unmanaged; when set, others are listed by prune. */
+  emojis: z.array(Emoji).optional(),
   /** Optional @everyone base permissions */
   everyone: z.object({ permissions: z.array(Permission) }).optional(),
   /** Server-level settings. Omit a field to leave it untouched. */
-  guild: z.object({ name: z.string().min(2).max(100).optional() }).optional(),
+  guild: z
+    .object({
+      name: z.string().min(2).max(100).optional(),
+      /** Channel where Discord posts join messages: a channel `name` from this template. */
+      systemChannel: z.string().optional(),
+    })
+    .optional(),
 });
 
 export type TemplateInput = z.input<typeof Template>;
@@ -131,6 +162,7 @@ export type RoleT = z.output<typeof Role>;
 export type ChannelT = z.output<typeof Channel>;
 export type CategoryT = z.output<typeof Category>;
 export type OverwriteT = z.output<typeof Overwrite>;
+export type EmojiT = z.output<typeof Emoji>;
 
 /** Identity helper that gives you autocomplete + validation when authoring a template in TS. */
 export function defineTemplate(t: TemplateInput): TemplateInput {
@@ -148,5 +180,7 @@ export function parseTemplate(raw: unknown): Template {
   if (roleDupes.length) throw new Error(`Duplicate role names in template: ${roleDupes.join(', ')}`);
   const catDupes = dupes(result.data.categories.map((c) => c.name.toLowerCase()));
   if (catDupes.length) throw new Error(`Duplicate category names in template: ${catDupes.join(', ')}`);
+  const emojiDupes = dupes((result.data.emojis ?? []).map((e) => e.name.toLowerCase()));
+  if (emojiDupes.length) throw new Error(`Duplicate emoji names in template: ${emojiDupes.join(', ')}`);
   return result.data;
 }

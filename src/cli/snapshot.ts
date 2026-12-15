@@ -42,6 +42,11 @@ function channel(guild: Guild, c: ManagedChannel) {
     ...(l.nsfw === true && { nsfw: true }),
     ...(typeof l.rateLimitPerUser === 'number' && l.rateLimitPerUser > 0 && { slowmode: l.rateLimitPerUser }),
     ...(typeof l.userLimit === 'number' && l.userLimit > 0 && { userLimit: l.userLimit }),
+    ...(c.type === DjsChannelType.GuildForum && c.availableTags.length > 0 && {
+      tags: c.availableTags.map((t) =>
+        t.emoji?.name || t.moderated ? { name: t.name, ...(t.emoji?.name && { emoji: t.emoji.name }), ...(t.moderated && { moderated: true }) } : t.name,
+      ),
+    }),
     ...(!locked && { overwrites: overwrites(guild, c.permissionOverwrites) }),
   };
 }
@@ -61,6 +66,7 @@ function snapshot(guild: Guild): TemplateInput {
       .filter((c) => c !== undefined);
 
   return {
+    guild: { name: guild.name, ...(guild.systemChannel && { systemChannel: guild.systemChannel.name }) },
     everyone: { permissions: permNames(guild.roles.everyone.permissions.bitfield) },
     roles: [...guild.roles.cache.values()]
       .filter((r) => !r.managed && r.id !== guild.id)
@@ -73,6 +79,9 @@ function snapshot(guild: Guild): TemplateInput {
         mentionable: r.mentionable,
         permissions: permNames(r.permissions.bitfield),
       })),
+    ...(guild.emojis.cache.size > 0 && {
+      emojis: [...guild.emojis.cache.values()].map((e) => ({ name: e.name ?? '', ...(withIds && { id: e.id }) })),
+    }),
     channels: childrenOf(null),
     categories: chans
       .filter((c): c is CategoryChannel => c.type === DjsChannelType.GuildCategory)

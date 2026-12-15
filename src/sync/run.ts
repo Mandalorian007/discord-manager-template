@@ -1,6 +1,6 @@
 import type { Guild } from 'discord.js';
 import type { Template } from '../template/schema.js';
-import { PHASES, planPhase, type Op, type PlanOptions } from './plan.js';
+import { PHASES, planPhase, type Op, type Phase, type PlanOptions } from './plan.js';
 
 const ICON: Record<Op['kind'], string> = {
   create: '+',
@@ -27,7 +27,7 @@ export interface SyncResult {
 }
 
 /** Full member fetch; the gateway allows ~1 per 30s per guild, so wait out a rate limit instead of crashing. */
-async function fetchMembers(guild: Guild, attempts = 3): Promise<void> {
+export async function fetchMembers(guild: Guild, attempts = 3): Promise<void> {
   for (let i = 1; ; i++) {
     try {
       await guild.members.fetch();
@@ -46,13 +46,14 @@ async function fetchMembers(guild: Guild, attempts = 3): Promise<void> {
  * Apply: for each phase, re-fetch state, plan, print, execute. Re-planning between phases means
  * later phases see roles/categories created by earlier ones.
  */
-export async function sync(guild: Guild, t: Template, opts: PlanOptions & { apply: boolean }): Promise<SyncResult> {
+export async function sync(guild: Guild, t: Template, opts: PlanOptions & { apply: boolean; only?: Phase[] }): Promise<SyncResult> {
   const result: SyncResult = { changes: 0, warnings: 0, failures: [] };
-  const needsMembers = t.roles.some((r) => r.members);
+  const phases = opts.only ? PHASES.filter((p) => opts.only!.includes(p)) : PHASES;
+  const needsMembers = t.roles.some((r) => r.members) && phases.includes('roleMembers');
   if (needsMembers) await fetchMembers(guild);
-  for (const phase of PHASES) {
+  for (const phase of phases) {
     if (opts.apply) {
-      await Promise.all([guild.roles.fetch(), guild.channels.fetch()]);
+      await Promise.all([guild.roles.fetch(), guild.channels.fetch(), guild.emojis.fetch()]);
       if (needsMembers && phase === 'roleMembers') await fetchMembers(guild);
     }
     const ops = await planPhase(phase, guild, t, opts);

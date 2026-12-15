@@ -46,7 +46,7 @@ export const positionalArgs = () => {
     const a = argv[i]!;
     if (a.startsWith('--')) {
       // flags that take a value
-      if (['--out', '--guild'].includes(a)) i++;
+      if (['--out', '--guild', '--only'].includes(a)) i++;
       continue;
     }
     out.push(a);

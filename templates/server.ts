@@ -17,7 +17,16 @@ import { rules, welcome } from './content.js';
 const POSTING: Permission[] = ['SendMessages', 'SendMessagesInThreads', 'CreatePublicThreads', 'CreatePrivateThreads'];
 
 export default defineTemplate({
-  // guild: { name: 'My Community' },   // uncomment to manage the server name too
+  guild: {
+    // name: 'My Community',          // uncomment to manage the server name too
+    systemChannel: '👋︱welcome',     // where Discord posts "X joined" messages (a channel name from this template)
+  },
+
+  // Custom emojis, uploaded from repo files. Omit `emojis` entirely to leave the server's emojis alone.
+  emojis: [
+    { name: 'star', file: 'assets/emojis/star.png' },
+    { name: 'ok', file: 'assets/emojis/ok.png' },
+  ],
 
   roles: [
     // Top of the list = highest in Discord's role list. The bot's own role must sit above all of these.
